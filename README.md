@@ -29,23 +29,7 @@ The setup is performed manually using Linux commands. Java 17 is installed, Apac
 
 ## Architecture
 
-```text
-User (Browser)
-      |
-      v
-   Internet
-      |
-      v
-AWS EC2 Instance
-(Amazon Linux 2023)
-      |
-      v
- Apache Tomcat
-    Port 8080
-      |
-      v
- Web Application
-```
+````
 
 ![Architecture](docs/architecture.png)
 
@@ -56,8 +40,8 @@ Launch an EC2 instance with the following configuration:
 | Setting       | Value                                          |
 | ------------- | ---------------------------------------------- |
 | AMI           | Amazon Linux 2023                              |
-| Instance Type | t2.micro (check current Free Tier eligibility) |
-| Key Pair      | Your own key pair                              |
+| Instance Type | t3.micro (Free Tier ) |
+| Key Pair      | mumbai-keypair                             |
 | Storage       | 8 GB gp3                                       |
 
 ### Security Group Configuration
@@ -67,183 +51,147 @@ Configure the following inbound rules:
 | Type       | Port | Source          | Purpose              |
 | ---------- | ---: | --------------- | -------------------- |
 | SSH        |   22 | My IP           | Remote server access |
-| Custom TCP | 8080 | My IP (testing) | Tomcat web access    |
+| http       | 80   | My IP (testing) | Tomcat web access    |
 
-For public access to the website, port 8080 can be opened to `0.0.0.0/0` if required. Restrict it when public access is not necessary.
 
 ### Connect to EC2
 
 ```bash
-ssh -i <your-key>.pem ec2-user@<public-ip>
-```
+By using keypair and public IP
+````
 
 ## 2. Update Linux Packages and Install Java 17
 
 Update the system packages:
 
 ```bash
-sudo dnf update -y
+yum update -y
 ```
 
-Install Java 17 (Amazon Corretto):
+Install Java 17 :
 
 ```bash
-sudo dnf install java-17-amazon-corretto -y
+yum install java-17* -y
 ```
 
 Verify Java installation:
 
 ```bash
-java -version
+java --version
 ```
 
-Check the Java compiler:
+## 3. Create Tomcat user and group
 
 ```bash
-javac -version
+grupadd --system tomcat
+useradd -d /usr/share/tomcat -r -s /bin/false -g tomcat tomcat
 ```
 
-Find the Java installation path:
+## 4. Download and Install Apache Tomcat
 
-```bash
-readlink -f $(which java)
-ls /usr/lib/jvm/
-```
+````bash
 
-## 3. Download and Install Apache Tomcat
-
-Navigate to the temporary directory:
-
-```bash
-cd /tmp
-```
-
-Download Apache Tomcat 10.1 from the official Apache download page.
+Download Apache Tomcat 11 from the official Apache download page.
 
 Official download page:
 
-https://tomcat.apache.org/download-10.cgi
+https://dlcdn.apache.org/tomcat/tomcat-11/v11.0.30/bin/apache-tomcat-11.0.30.tar.gz
 
-Download the currently available Tomcat 10.1 version. Replace the version below with the actual version selected:
-
-```bash
-wget https://dlcdn.apache.org/tomcat/tomcat-10/v10.1.XX/bin/apache-tomcat-10.1.XX.tar.gz
-```
-
-Create the Tomcat installation directory:
+Download the currently available Tomcat 11 version.
 
 ```bash
-sudo mkdir -p /opt/tomcat
-```
+wget https://dlcdn.apache.org/tomcat/tomcat-11/v11.0.30/bin/apache-tomcat-11.0.30.tar.gz
+````
 
 Extract the downloaded archive:
 
 ```bash
-sudo tar -xzf apache-tomcat-10.1.XX.tar.gz -C /opt/tomcat --strip-components=1
+ tar -xvzf apache-tomcat-11.0.30.tar.gz -C /usr/share
+ rm -rvf apache-tomcat-11.0.30.tar.gz
 ```
 
-Verify the extracted files:
+Create Softlink or short link:
 
 ```bash
-ls /opt/tomcat
+ln -s /usr/share/apache-tomcat-11.0.30/ /usr/share/tomcat
 ```
 
-## 4. Create Tomcat User and Configure Permissions
-
-Create a dedicated Tomcat user:
-
-```bash
-sudo useradd -r -s /sbin/nologin tomcat
-```
+## 5. Update the directory Permissions
 
 Change ownership of the Tomcat directory:
 
 ```bash
-sudo chown -R tomcat:tomcat /opt/tomcat
+chown -R tomcat:tomcat /usr/share/tomcat
+chown -R tomcat:tomcat /usr/share/apache-tomcat-11.0.30
 ```
 
-Give execution permissions to Tomcat scripts:
-
-```bash
-sudo chmod +x /opt/tomcat/bin/*.sh
-```
-
-Verify ownership:
-
-```bash
-ls -ld /opt/tomcat
-```
-
-## 5. Configure Tomcat as a systemd Service
+## 6. Configure Tomcat as a systemd Service
 
 Create a systemd service file:
 
 ```bash
-sudo vi /etc/systemd/system/tomcat.service
+ vee /etc/systemd/system/tomcat.service<<EOF
 ```
 
 Add the following configuration:
 
-```ini
+````ini
 [Unit]
-Description=Apache Tomcat
-After=network.target
+Description=Tomcat Server
+After=syslog.target network.target
 
 [Service]
 Type=forking
 User=tomcat
 Group=tomcat
 
-Environment="JAVA_HOME=/usr/lib/jvm/java-17-amazon-corretto"
-Environment="CATALINA_HOME=/opt/tomcat"
-Environment="CATALINA_BASE=/opt/tomcat"
+Environment=JAVA_HOME=/usr/lib/jvm/jre
+Environment= 'JAVA_OPTS=-Djava.awt.headless=true'
+Environment=CATALINA_HOME=/usr/share/tomcat
+Environment=CATALINA_BASE=/usr/share/tomcat
+Environment=CATALINA_PID=/usr/share/tomcat/temp/tomcat.pid
+Environment= 'CATALINA_opts=-Xms512M -Xmx1024M'
 
-ExecStart=/opt/tomcat/bin/startup.sh
-ExecStop=/opt/tomcat/bin/shutdown.sh
+ExecStart=/usr/share/tomcat/bin/Catalina.sh start
+ExecStop=/usr/share/tomcat/bin/Catalina.sh stop
 
-Restart=on-failure
 
 [Install]
 WantedBy=multi-user.target
-```
-
-Save and exit the file.
-
-**Note:** Verify the actual Java installation directory using `ls /usr/lib/jvm/`. Update `JAVA_HOME` if the directory differs.
-
+EOF
 ### Reload systemd
 
 ```bash
-sudo systemctl daemon-reload
-```
+systemctl daemon-reload
+````
 
 ### Start Tomcat
 
 ```bash
-sudo systemctl start tomcat
+systemctl start tomcat
 ```
 
 ### Enable Tomcat at Boot
 
 ```bash
-sudo systemctl enable tomcat
+systemctl enable tomcat
 ```
 
 ### Check Tomcat Status
 
 ```bash
-sudo systemctl status tomcat
+systemctl status tomcat
 ```
 
 Other useful service commands:
 
 ```bash
-sudo systemctl stop tomcat
-sudo systemctl restart tomcat
-sudo systemctl is-enabled tomcat
+systemctl stop tomcat
+systemctl restart tomcat
+systemctl is-enabled tomcat
 ```
 
-## 6. Access Tomcat Through Browser
+## 7. Access Tomcat Through Browser
 
 Open your browser and enter:
 
@@ -384,16 +332,6 @@ sudo tail -f /opt/tomcat/logs/catalina.out
 - Deploying Java WAR applications and static websites.
 - Configuring AWS Security Groups for web access.
 - Troubleshooting application and service issues using Linux logs.
-
-## 11. Cleanup
-
-To avoid unnecessary AWS charges:
-
-- Stop or terminate the EC2 instance when it is no longer required.
-- Delete unused EBS volumes and snapshots if appropriate.
-- Delete unused security groups and key pairs if no longer needed.
-
-**Important:** Terminating an EC2 instance may delete its associated storage depending on the volume's termination settings. Back up any important project files before cleanup.
 
 ## Author
 
